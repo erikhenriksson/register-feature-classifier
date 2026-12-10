@@ -4,6 +4,8 @@
 #   single   how often each part of speech, dependency relation and morphological feature occurs
 #   triples  the same, plus head-relation-dependent combinations (e.g. VERB -obj-> NOUN)
 #
+# It also lists the grammatical features typical of each register (scripts/register_features.py).
+#
 # This is light work (a few minutes), so it can run on a Roihu login node:
 #
 #   bash roihu/train_baselines.sh fi
@@ -23,6 +25,9 @@ source "$VENV/bin/activate"
 if [ ! -f "$FEATURES" ]; then
   python scripts/extract_features.py "$WORK/core/$LANG_CODE/parsed" "$FEATURES"
 fi
+
+# Which grammatical features are typical of each register (a frequency comparison, no model).
+python scripts/register_features.py "$FEATURES" "$RESULTS/register_features"
 
 for model in logreg svm; do
   python scripts/train_linear.py "$FEATURES" "$RESULTS/${model}_single" --model "$model" \

@@ -66,9 +66,10 @@ No words, no word order.
 bash roihu/train_baselines.sh fi
 ```
 
-This takes a few minutes, so it can run on the login node where you ran `setup.sh`.
-It first counts the features in every document (`scripts/extract_features.py`, done once),
-then trains four models (`scripts/train_linear.py`):
+This takes about 10–20 minutes (the SVM with triples is the slow part), so it can run on the
+login node where you ran `setup.sh`. It first counts the features in every document
+(`scripts/extract_features.py`, done once), then lists the features typical of each register
+(`scripts/register_features.py`), then trains four models (`scripts/train_linear.py`):
 
 | Run | Model | Features |
 |---|---|---|
@@ -81,12 +82,22 @@ Choices made in `train_linear.py`:
 - Multi-label classification over the full register scheme: all 9 main registers and all
   16 subregisters (25 labels). A document can get any number of labels.
 - A predicted subregister brings its main register with it, as in the annotation.
-- The model strength (C) is chosen on dev; the reported scores are on test: micro- and
-  macro-F1 over all labels, and micro-F1 for main registers and subregisters separately.
+- The model strength (C) and one decision threshold for all labels are chosen together on
+  dev; the reported scores are on test: micro- and macro-F1 over all labels, and micro-F1
+  for main registers and subregisters separately.
 
 Results go to `$WORK/results/<lang>/<run>/`: `summary.txt`, `report.txt` (scores per
-label), `top_features.tsv` (the features that most strongly predict each label,
-logistic regression only) and `test_predictions.tsv`.
+label), `top_features.tsv` (the model's largest weights, logistic regression only) and
+`test_predictions.tsv`.
+
+**Describing the registers:** don't read the model weights as a description of a register.
+Many features are near-duplicates (`upos=PUNCT` and `deprel=punct`), and the model splits
+weight between them arbitrarily. Use `results/<lang>/register_features/` instead. It compares
+each feature's frequency inside and outside each register, one feature at a time, with
+Cohen's d as the effect size. Subregisters are compared both with all other documents and
+with the rest of their own main register (news reports against other narratives).
+`register_features.txt` lists the most typical and untypical features per register;
+`register_features.tsv` has all of them.
 
 ## Files
 
@@ -100,6 +111,7 @@ logistic regression only) and `test_predictions.tsv`.
 | `roihu/train_baselines.sh` | Runs the four grammar-only baselines for one language |
 | `scripts/extract_features.py` | Counts the grammatical features of each parsed document |
 | `scripts/train_linear.py` | Trains and evaluates one linear model |
+| `scripts/register_features.py` | Lists the grammatical features typical of each register |
 
 ## Citing the data
 

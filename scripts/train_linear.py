@@ -8,13 +8,15 @@ are not used.
 The task is multi-label classification over the full CORE register scheme (see SCHEME
 below): all main registers and all subregisters, 25 labels in total.
   - There is one yes/no classifier per label ("one-vs-rest"), so a document can get any
-    number of labels. If no classifier says yes, the label with the highest score is
-    predicted, so every document gets at least one.
+    number of labels. A label is predicted when its classifier's score is above a threshold.
+    If no score is, the label with the highest score is predicted, so every document gets
+    at least one.
   - In the annotation, a subregister always comes with its main register (nb with NA,
     for example). Predictions follow the same rule: if a subregister is predicted, its
     main register is added.
 
-The model's strength (C) is chosen on the dev set; the final numbers are on the test set.
+Two settings are chosen together on the dev set: the model's strength (C) and the
+threshold (one for all labels). The final numbers are on the test set.
 
 Usage:
     python scripts/train_linear.py <features .jsonl.gz> <output folder> [--model logreg|svm]
@@ -23,7 +25,10 @@ Usage:
 Output folder:
     summary.txt           one line with the main scores
     report.txt            scores per label, on dev and test
-    top_features.tsv      the features that most strongly predict each label (logreg only)
+    top_features.tsv      the model's largest weights per label (logreg only). Careful: many
+                          features are near-duplicates (upos=PUNCT and deprel=punct), and the
+                          model splits weight between them arbitrarily. For describing registers,
+                          use register_features.py instead.
     test_predictions.tsv  gold and predicted labels for every test document
 """
 import argparse
@@ -59,7 +64,12 @@ SUBREGISTERS = [sub for subs in SCHEME.values() for sub in subs]
 ALL_LABELS = [label for main, subs in SCHEME.items() for label in [main] + subs]  # scheme order
 PARENT = {sub: main for main, subs in SCHEME.items() for sub in subs}
 
-C_VALUES = [0.001, 0.01, 0.1, 1, 10]
+# Model strengths to try. The SVM stops at 0.1: larger values take very long to train
+# (several minutes per value with the triples, and longer the larger C gets).
+C_VALUES = {"logreg": [0.001, 0.01, 0.1, 1, 10], "svm": [0.001, 0.01, 0.1]}
+# Thresholds to try, on the classifiers' raw scores. For logistic regression the score is the
+# log-odds: 0 means probability 0.5, 1 means about 0.73, 2 about 0.88.
+THRESHOLDS = np.round(np.arange(-1.0, 4.01, 0.1), 1)
 MIN_DOCUMENTS = 5  # ignore features that occur in fewer training documents than this
 TOP_FEATURES = 25  # how many features to list per label in top_features.tsv
 
@@ -94,14 +104,14 @@ def make_model(kind, c):
         classifier = LogisticRegression(C=c, class_weight="balanced", max_iter=5000)
     else:
         classifier = LinearSVC(C=c, class_weight="balanced", max_iter=20000)
-    return OneVsRestClassifier(classifier)
+    # Train the 25 per-label classifiers four at a time.
+    return OneVsRestClassifier(classifier, n_jobs=4)
 
 
-def predict(model, X):
-    """Labels whose classifier says yes (at least the single best one), plus the main
-    register of every predicted subregister."""
-    scores = model.decision_function(X)
-    predicted = scores > 0
+def predict(scores, threshold):
+    """Labels whose score is above the threshold (at least the single best one), plus the
+    main register of every predicted subregister."""
+    predicted = scores > threshold
     predicted[np.arange(len(scores)), scores.argmax(axis=1)] = True
     for sub, main in PARENT.items():
         predicted[:, ALL_LABELS.index(main)] |= predicted[:, ALL_LABELS.index(sub)]
@@ -157,14 +167,16 @@ def main():
     y_dev = labels.transform([d["labels"] for d in dev])
     y_test = labels.transform([d["labels"] for d in test])
 
-    # Choose C on the dev set, by micro-F1 over all labels.
-    best_c, best_f1, best_model = None, -1, None
-    for c in C_VALUES:
+    # Choose C and the threshold on the dev set, by micro-F1 over all labels.
+    best_c, best_threshold, best_f1, best_model = None, None, -1, None
+    for c in C_VALUES[args.model]:
         model = make_model(args.model, c).fit(X_train, y_train)
-        f1 = f1_score(y_dev, predict(model, X_dev), average="micro")
-        print(f"C={c}: dev micro-F1 {f1:.3f}")
-        if f1 > best_f1:
-            best_c, best_f1, best_model = c, f1, model
+        dev_scores = model.decision_function(X_dev)
+        for threshold in THRESHOLDS:
+            f1 = f1_score(y_dev, predict(dev_scores, threshold), average="micro")
+            if f1 > best_f1:
+                best_c, best_threshold, best_f1, best_model = c, threshold, f1, model
+        print(f"C={c}: best dev micro-F1 so far {best_f1:.3f} (C={best_c}, threshold={best_threshold})")
     model = best_model
 
     # For comparison: always predicting the labels most often seen together in training (e.g. "NA nb").
@@ -175,12 +187,13 @@ def main():
     most_common = max(combinations, key=combinations.get)
     always_most_common = labels.transform([list(most_common)] * len(test))
 
-    dev_predicted = predict(model, X_dev)
-    test_predicted = predict(model, X_test)
+    dev_predicted = predict(model.decision_function(X_dev), best_threshold)
+    test_predicted = predict(model.decision_function(X_test), best_threshold)
     test_scores = f1_scores(y_test, test_predicted)
     baseline_scores = f1_scores(y_test, always_most_common)
 
     summary = (f"{output.name}\tmodel={args.model}\tgroups={args.groups}\tfeatures={X_train.shape[1]}\tC={best_c}\t"
+               f"threshold={best_threshold}\t"
                f"dev_micro_F1={best_f1:.3f}\t"
                + "\t".join(f"test_{name}={value:.3f}" for name, value in test_scores.items())
                + f"\talways_'{' '.join(most_common)}'_micro_F1={baseline_scores['micro_F1']:.3f}")

@@ -225,3 +225,6 @@ __marimo__/
 # Slurm job logs
 logs/*
 !logs/.gitkeep
+
+# Results copied from Roihu for a closer look (not committed)
+results/
