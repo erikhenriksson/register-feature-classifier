@@ -108,6 +108,28 @@ with the rest of their own main register (news reports against other narratives)
 `register_features.txt` lists the most typical and untypical features per register;
 `register_features.tsv` has all of them.
 
+## Step 3: does grammar in context beat grammar counted?
+
+A small transformer that reads grammar only. Every word is described by its part of speech,
+dependency relation, the relative position of its head and its morphological features, and
+each kind of feature has its own embedding table; a word's vector is their sum. There is no
+pretraining yet: the model is trained directly on the 25-label register task (first 1,024
+words of each document).
+
+```bash
+sbatch roihu/train_transformer.sbatch fi
+```
+
+The job trains the model twice: on the documents as they are, and with the words of each
+document shuffled. The shuffled run keeps every word's features but removes the order. Compare:
+
+- original vs. the grammar logistic regression (about 0.58 micro-F1): does context help?
+- original vs. shuffled: is it really the order?
+
+Without pretraining, about 7,500 training documents may be too few for a transformer, so a
+negative result here is not the final word. The next step is pretraining on a larger parsed
+corpus (Finnish HPLT).
+
 ## Files
 
 | File | What it does |
@@ -121,6 +143,8 @@ with the rest of their own main register (news reports against other narratives)
 | `scripts/extract_features.py` | Counts the grammatical features of each parsed document |
 | `scripts/train_linear.py` | Trains and evaluates one linear model |
 | `scripts/register_features.py` | Lists the grammatical features typical of each register |
+| `roihu/train_transformer.sbatch` | Trains the grammar transformer, in original and shuffled order |
+| `scripts/train_transformer.py` | The grammar transformer with factorized embeddings |
 
 ## Citing the data
 
