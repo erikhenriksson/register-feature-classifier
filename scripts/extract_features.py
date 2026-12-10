@@ -7,7 +7,7 @@ per document:
     {"id": "fi_train_00001", "split": "train", "labels": ["NA", "nb"],
      "n_words": 412, "counts": {"upos=NOUN": 101, "deprel=nsubj": 30, ...}}
 
-Five kinds of features are counted, each with its own prefix. The first four are grammar:
+Seven kinds of features are counted, each with its own prefix. The first six are grammar:
 
     upos=NOUN                part of speech
     deprel=nsubj:pass        dependency relation (with its subtype)
@@ -15,8 +15,15 @@ Five kinds of features are counted, each with its own prefix. The first four are
                              counts once for each)
     triple=VERB -obj-> NOUN  a dependency: the head's part of speech, the relation and the
                              dependent's part of speech ("ROOT" for the root of a sentence)
+    head=-1                  where the word's head is, relative to the word (-1 = the previous
+                             word), capped at +-10; "root" for the root of a sentence
+    bundle=NOUN Case=Ine|Number=Sing obl -2
+                             the whole word at once: part of speech, morphological features,
+                             relation and head position together. This is what the feature
+                             transformer sees for each word, so a model on bundles shows how far
+                             counting whole words gets without the transformer.
 
-The fifth is the vocabulary, for the lexical baseline to compare against:
+The seventh is the vocabulary, for the lexical baseline to compare against:
 
     lemma=talo               a lemma, lowercased
 
@@ -33,6 +40,17 @@ from pathlib import Path
 
 # Columns of a CoNLL-U word line.
 ID, FORM, LEMMA, UPOS, XPOS, FEATS, HEAD, DEPREL, DEPS, MISC = range(10)
+
+MAX_HEAD_DISTANCE = 10
+
+
+def head_position(word):
+    """Where the word's head is, relative to the word: "-1" is the previous word, "2" two words
+    to the right. Capped at +-10. "root" for the root of the sentence."""
+    if word[HEAD] == "0":
+        return "root"
+    distance = int(word[HEAD]) - int(word[ID])
+    return str(max(-MAX_HEAD_DISTANCE, min(MAX_HEAD_DISTANCE, distance)))
 
 
 def read_documents(conllu_path):
@@ -81,6 +99,9 @@ def count_features(sentences):
                     counts[f"feat={feature}"] += 1
             head = "ROOT" if word[HEAD] == "0" else upos_of_word.get(word[HEAD], "?")
             counts[f"triple={head} -{word[DEPREL]}-> {word[UPOS]}"] += 1
+            position = head_position(word)
+            counts[f"head={position}"] += 1
+            counts[f"bundle={word[UPOS]} {word[FEATS]} {word[DEPREL]} {position}"] += 1
             counts[f"lemma={word[LEMMA].lower()}"] += 1
     return counts, n_words
 

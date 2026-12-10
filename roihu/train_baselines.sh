@@ -11,6 +11,11 @@
 # Vocabulary, for comparison:
 #   logreg_lemma_tfidf           lemmas only
 #   logreg_lemma_grammar_tfidf   lemmas + the grammatical features
+# Whole words (the bundle test):
+#   logreg_grammar_head_tfidf    as logreg_grammar_tfidf + where each word's head is
+#   logreg_bundle_tfidf          each word's whole feature bundle as one feature
+#                                (part of speech, morphology, relation, head position)
+#   logreg_bundle_grammar_tfidf  bundles + the separate grammatical features
 #
 # It also lists the grammatical features typical of each register (scripts/register_features.py).
 #
@@ -27,9 +32,9 @@ RESULTS=$WORK/results/$LANG_CODE
 module load python-pytorch
 source "$VENV/bin/activate"
 
-# Count the features once and reuse them. Count again if the file was made before lemmas
-# were added to it.
-if [ ! -f "$FEATURES" ] || ! zgrep -q -m 1 '"lemma=' "$FEATURES"; then
+# Count the features once and reuse them. Count again if the file was made before the
+# newest feature (bundle=) was added.
+if [ ! -f "$FEATURES" ] || ! zgrep -q -m 1 '"bundle=' "$FEATURES"; then
   python scripts/extract_features.py "$WORK/core/$LANG_CODE/parsed" "$FEATURES"
 fi
 
@@ -56,6 +61,10 @@ train svm_triples    --model svm    --groups upos,deprel,feat,triple
 train logreg_grammar_tfidf       --model logreg --groups upos,deprel,feat       --weighting tfidf
 train logreg_lemma_tfidf         --model logreg --groups lemma                  --weighting tfidf
 train logreg_lemma_grammar_tfidf --model logreg --groups lemma,upos,deprel,feat --weighting tfidf
+# Whole words: what the feature transformer sees, counted instead of read in context.
+train logreg_grammar_head_tfidf    --model logreg --groups upos,deprel,feat,head        --weighting tfidf
+train logreg_bundle_tfidf          --model logreg --groups bundle                       --weighting tfidf
+train logreg_bundle_grammar_tfidf  --model logreg --groups bundle,upos,deprel,feat,head --weighting tfidf
 
 echo
 echo "== Summary =="

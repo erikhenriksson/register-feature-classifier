@@ -80,10 +80,17 @@ login node where you ran `setup.sh`. It first counts the features in every docum
 | `logreg_grammar_tfidf` | logistic regression | as `logreg_single`, weighted like the lexical models |
 | `logreg_lemma_tfidf` | logistic regression | lemmas only: the lexical baseline |
 | `logreg_lemma_grammar_tfidf` | logistic regression | lemmas + the grammatical features |
+| `logreg_grammar_head_tfidf` | logistic regression | as `logreg_grammar_tfidf` + where each word's head is |
+| `logreg_bundle_tfidf` | logistic regression | each word's whole feature bundle (part of speech, morphology, relation, head position) as one feature |
+| `logreg_bundle_grammar_tfidf` | logistic regression | bundles + the separate grammatical features |
 
 The lexical models answer the obvious question: how much does grammar alone lose compared
 with the vocabulary, in exactly the same task? They use tf-idf weighting, the standard for
 vocabulary; `logreg_grammar_tfidf` checks that the weighting is not what makes the difference.
+
+The bundle models count exactly what the feature transformer (step 3) sees for each word.
+If they score as well as the transformer, its gain comes from counting whole words, not from
+reading them in context.
 
 A model whose results folder already exists is skipped; delete the folder to re-run it.
 
@@ -126,6 +133,14 @@ document shuffled. The shuffled run keeps every word's features but removes the 
 - original vs. the grammar logistic regression (about 0.58 micro-F1): does context help?
 - original vs. shuffled: is it really the order?
 
+The same model can also read lemmas, as one more feature next to the grammar
+(`lemma_grammar`) or alone (`lemma`), to compare with the lemma logistic regression (about 0.70):
+
+```bash
+sbatch roihu/train_transformer.sbatch fi 1 lemma_grammar
+sbatch roihu/train_transformer.sbatch fi 1 lemma
+```
+
 Without pretraining, about 7,500 training documents may be too few for a transformer, so a
 negative result here is not the final word. The next step is pretraining on a larger parsed
 corpus (Finnish HPLT).
@@ -143,8 +158,8 @@ corpus (Finnish HPLT).
 | `scripts/extract_features.py` | Counts the grammatical features of each parsed document |
 | `scripts/train_linear.py` | Trains and evaluates one linear model |
 | `scripts/register_features.py` | Lists the grammatical features typical of each register |
-| `roihu/train_transformer.sbatch` | Trains the grammar transformer, in original and shuffled order |
-| `scripts/train_transformer.py` | The grammar transformer with factorized embeddings |
+| `roihu/train_transformer.sbatch` | Trains the feature transformer, in original and shuffled order |
+| `scripts/train_transformer.py` | The transformer with factorized embeddings (grammar, lemmas or both) |
 
 ## Citing the data
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""A small transformer that reads grammar only, trained directly on register classification.
+"""A small transformer that reads words as bundles of features, trained directly on register
+classification.
 
-Every word is described by its grammatical features, and each kind of feature has its own
-embedding table ("factorized" embeddings). A word's vector is the sum of its features' vectors:
+Every word is described by several kinds of features, and each kind has its own embedding
+table ("factorized" embeddings). A word's vector is the sum of its features' vectors.
+--factors chooses which kinds are used (default: the four grammatical ones):
 
     upos        part of speech (NOUN)
     deprel      dependency relation (nsubj)
@@ -10,9 +12,11 @@ embedding table ("factorized" embeddings). A word's vector is the sum of its fea
                 capped at +-10; the root of a sentence has its own value
     feats       morphological features (Case=Nom, Number=Sing, ...): a word can have several,
                 and their vectors are summed
+    lemma       the lemma, lowercased. Lemmas seen fewer than 3 times in the training data
+                share one "unknown" vector.
 
-No words or lemmas are used. The transformer reads the first --max-words words of each
-document, averages its outputs into one document vector and predicts the 25 register labels
+With the default factors no words or lemmas are used. The transformer reads the first
+--max-words words of each document, averages its outputs into one document vector and predicts the 25 register labels
 (the same multi-label task as train_linear.py, with the same scores).
 
 This is a pilot, without pretraining: it shows whether grammar in context does better than
@@ -25,6 +29,7 @@ end; the final numbers are on test.
 
 Usage:
     python scripts/train_transformer.py <parsed folder> <output folder> [--shuffle] [--seed 1]
+                                        [--factors upos,deprel,head,feats,lemma]
 
 Output folder: summary.txt, report.txt and vocabulary.json (the feature values the model knows,
 needed later to reuse the model, for example after pretraining).
@@ -41,11 +46,12 @@ import torch.nn as nn
 from sklearn.metrics import classification_report, f1_score
 from sklearn.preprocessing import MultiLabelBinarizer
 
-from extract_features import DEPREL, FEATS, HEAD, ID, UPOS, read_documents
+from extract_features import DEPREL, FEATS, LEMMA, UPOS, head_position, read_documents
 from train_linear import ALL_LABELS, SCHEME, THRESHOLDS, f1_scores, predict
 
-MAX_HEAD_DISTANCE = 10
 MAX_FEATS_PER_WORD = 12  # Finnish words rarely have more; extra ones are dropped
+MIN_LEMMA_COUNT = 3      # rarer lemmas get the "unknown" id
+GRAMMAR = ["upos", "deprel", "head", "feats"]
 PAD, UNKNOWN = 0, 1      # the first two ids of every vocabulary
 
 
@@ -54,13 +60,10 @@ PAD, UNKNOWN = 0, 1      # the first two ids of every vocabulary
 def word_values(sentence):
     """The feature values of each word in a sentence, as strings."""
     for word in sentence:
-        if word[HEAD] == "0":
-            head = "root"
-        else:
-            distance = int(word[HEAD]) - int(word[ID])
-            head = str(max(-MAX_HEAD_DISTANCE, min(MAX_HEAD_DISTANCE, distance)))
+        head = head_position(word)
         feats = [] if word[FEATS] == "_" else word[FEATS].split("|")
-        yield {"upos": word[UPOS], "deprel": word[DEPREL], "head": head, "feats": feats[:MAX_FEATS_PER_WORD]}
+        yield {"upos": word[UPOS], "deprel": word[DEPREL], "head": head, "feats": feats[:MAX_FEATS_PER_WORD],
+               "lemma": word[LEMMA].lower()}
 
 
 def load_split(parsed_folder, language, split, max_words):
@@ -77,41 +80,53 @@ def load_split(parsed_folder, language, split, max_words):
     return documents
 
 
-def build_vocabulary(documents):
+def build_vocabulary(documents, factors):
     """For each kind of feature, a value -> id table. Ids 0 and 1 are padding and unknown."""
-    vocabulary = {"upos": {}, "deprel": {}, "head": {}, "feats": {}}
+    counts = {kind: {} for kind in factors}
     for document in documents:
         for word in document["words"]:
-            for kind in ["upos", "deprel", "head"]:
-                vocabulary[kind].setdefault(word[kind], len(vocabulary[kind]) + 2)
-            for feat in word["feats"]:
-                vocabulary["feats"].setdefault(feat, len(vocabulary["feats"]) + 2)
+            for kind in factors:
+                for value in (word["feats"] if kind == "feats" else [word[kind]]):
+                    counts[kind][value] = counts[kind].get(value, 0) + 1
+    vocabulary = {}
+    for kind in factors:
+        minimum = MIN_LEMMA_COUNT if kind == "lemma" else 1
+        kept = sorted(value for value, count in counts[kind].items() if count >= minimum)
+        vocabulary[kind] = {value: i + 2 for i, value in enumerate(kept)}
     return vocabulary
 
 
 def to_ids(document, vocabulary):
-    """A document as arrays of ids: one value per word for upos/deprel/head, a row per word for feats."""
+    """A document as arrays of ids: one id per word for each kind of feature, but a row of
+    ids per word for feats (a word can have several)."""
     words = document["words"]
-    ids = {kind: np.array([vocabulary[kind].get(w[kind], UNKNOWN) for w in words], dtype=np.int64)
-           for kind in ["upos", "deprel", "head"]}
-    feats = np.zeros((len(words), MAX_FEATS_PER_WORD), dtype=np.int64)
-    for i, word in enumerate(words):
-        for j, feat in enumerate(word["feats"]):
-            feats[i, j] = vocabulary["feats"].get(feat, UNKNOWN)
-    ids["feats"] = feats
+    ids = {}
+    for kind, values in vocabulary.items():
+        if kind == "feats":
+            ids[kind] = np.zeros((len(words), MAX_FEATS_PER_WORD), dtype=np.int64)
+            for i, word in enumerate(words):
+                for j, feat in enumerate(word["feats"]):
+                    ids[kind][i, j] = values.get(feat, UNKNOWN)
+        else:
+            ids[kind] = np.array([values.get(w[kind], UNKNOWN) for w in words], dtype=np.int64)
     return ids
 
 
 def make_batch(items, shuffle_words):
-    """Pad a list of (ids, label vector) to the longest document in the batch."""
-    length = max(len(ids["upos"]) for ids, _ in items)
-    batch = {kind: torch.zeros(len(items), length, dtype=torch.long) for kind in ["upos", "deprel", "head"]}
-    batch["feats"] = torch.zeros(len(items), length, MAX_FEATS_PER_WORD, dtype=torch.long)
-    for row, (ids, _) in enumerate(items):
-        n = len(ids["upos"])
+    """Pad a list of (ids, label vector) to the longest document in the batch. The batch also
+    gets "is_word": True for real words, False for padding."""
+    first_kind = next(iter(items[0][0]))
+    lengths = [len(ids[first_kind]) for ids, _ in items]
+    length = max(lengths)
+    batch = {}
+    for kind, array in items[0][0].items():
+        batch[kind] = torch.zeros((len(items), length) + array.shape[1:], dtype=torch.long)
+    batch["is_word"] = torch.zeros(len(items), length, dtype=torch.bool)
+    for row, ((ids, _), n) in enumerate(zip(items, lengths)):
         order = np.random.permutation(n) if shuffle_words else np.arange(n)
-        for kind in batch:
+        for kind in ids:
             batch[kind][row, :n] = torch.from_numpy(ids[kind][order])
+        batch["is_word"][row, :n] = True
     labels = torch.tensor(np.stack([y for _, y in items]), dtype=torch.float)
     return batch, labels
 
@@ -141,11 +156,12 @@ class GrammarTransformer(nn.Module):
         self.classifier = nn.Linear(dim, n_labels)
 
     def forward(self, batch):
-        is_word = batch["upos"] != PAD                                     # (documents, words)
-        x = (self.embeddings["upos"](batch["upos"])
-             + self.embeddings["deprel"](batch["deprel"])
-             + self.embeddings["head"](batch["head"])
-             + self.embeddings["feats"](batch["feats"]).sum(dim=2))        # sum of a word's feats
+        is_word = batch["is_word"]                                         # (documents, words)
+        # A word's vector: the sum of its features' vectors (for feats, all of them).
+        x = 0
+        for kind, embedding in self.embeddings.items():
+            vectors = embedding(batch[kind])
+            x = x + (vectors.sum(dim=2) if kind == "feats" else vectors)
         positions = torch.arange(x.size(1), device=x.device)
         x = self.norm(x + self.position(positions))
         x = self.encoder(x, src_key_padding_mask=~is_word)
@@ -179,6 +195,8 @@ def main():
     parser.add_argument("parsed", help="folder with <lang>_<split>_parsed.conllu.gz files")
     parser.add_argument("output", help="folder for the results")
     parser.add_argument("--language", default="fi")
+    parser.add_argument("--factors", default=",".join(GRAMMAR),
+                        help="kinds of features, comma-separated, from: upos,deprel,head,feats,lemma")
     parser.add_argument("--shuffle", action="store_true", help="shuffle the words of each document (the control)")
     parser.add_argument("--max-words", type=int, default=1024)
     parser.add_argument("--dim", type=int, default=256)
@@ -201,7 +219,8 @@ def main():
 
     print("Reading the parsed documents...", flush=True)
     splits = {split: load_split(args.parsed, args.language, split, args.max_words) for split in ["train", "dev", "test"]}
-    vocabulary = build_vocabulary(splits["train"])
+    factors = args.factors.split(",")
+    vocabulary = build_vocabulary(splits["train"], factors)
     (output / "vocabulary.json").write_text(json.dumps(vocabulary, ensure_ascii=False, indent=1))
     print("Feature values: " + ", ".join(f"{kind} {len(values)}" for kind, values in vocabulary.items()))
 
@@ -257,7 +276,7 @@ def main():
     test = f1_scores(y["test"], test_predicted)
 
     name = output.name
-    summary = (f"{name}\tmodel=transformer\torder={'shuffled' if args.shuffle else 'original'}\t"
+    summary = (f"{name}\tmodel=transformer\tfactors={args.factors}\torder={'shuffled' if args.shuffle else 'original'}\t"
                f"max_words={args.max_words}\tseed={args.seed}\tbest_epoch={best_epoch}\tthreshold={threshold}\t"
                f"dev_micro_F1={dev_f1:.3f}\t" + "\t".join(f"test_{k}={v:.3f}" for k, v in test.items()))
     (output / "summary.txt").write_text(summary + "\n")
