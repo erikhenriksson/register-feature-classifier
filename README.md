@@ -83,6 +83,10 @@ login node where you ran `setup.sh`. It first counts the features in every docum
 | `logreg_grammar_head_tfidf` | logistic regression | as `logreg_grammar_tfidf` + where each word's head is |
 | `logreg_bundle_tfidf` | logistic regression | each word's whole feature bundle (part of speech, morphology, relation, head position) as one feature |
 | `logreg_bundle_grammar_tfidf` | logistic regression | bundles + the separate grammatical features |
+| `logreg_pair_tfidf` | logistic regression | each word with its head: part of speech, morphology and the relation between them |
+| `logreg_bundle_pair_grammar_tfidf` | logistic regression | bundles + pairs + the separate grammatical features |
+| `logreg_lemma_bundle_grammar_tfidf` | logistic regression | lemmas + bundles + the separate grammatical features |
+| `logreg_all_tfidf` | logistic regression | everything: lemmas, bundles, pairs and the separate features |
 
 The lexical models answer the obvious question: how much does grammar alone lose compared
 with the vocabulary, in exactly the same task? They use tf-idf weighting, the standard for

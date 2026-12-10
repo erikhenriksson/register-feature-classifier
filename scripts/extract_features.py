@@ -7,7 +7,7 @@ per document:
     {"id": "fi_train_00001", "split": "train", "labels": ["NA", "nb"],
      "n_words": 412, "counts": {"upos=NOUN": 101, "deprel=nsubj": 30, ...}}
 
-Seven kinds of features are counted, each with its own prefix. The first six are grammar:
+Eight kinds of features are counted, each with its own prefix. The first seven are grammar:
 
     upos=NOUN                part of speech
     deprel=nsubj:pass        dependency relation (with its subtype)
@@ -22,8 +22,11 @@ Seven kinds of features are counted, each with its own prefix. The first six are
                              relation and head position together. This is what the feature
                              transformer sees for each word, so a model on bundles shows how far
                              counting whole words gets without the transformer.
+    pair=NOUN Case=Ine|Number=Sing -obl-> VERB Mood=Ind|Tense=Pres|VerbForm=Fin
+                             a word and its head: each with its part of speech and morphological
+                             features, and the relation between them ("ROOT" for the root)
 
-The seventh is the vocabulary, for the lexical baseline to compare against:
+The eighth is the vocabulary, for the lexical baseline to compare against:
 
     lemma=talo               a lemma, lowercased
 
@@ -89,7 +92,7 @@ def count_features(sentences):
     counts = Counter()
     n_words = 0
     for sentence in sentences:
-        upos_of_word = {word[ID]: word[UPOS] for word in sentence}
+        word_by_id = {word[ID]: word for word in sentence}
         for word in sentence:
             n_words += 1
             counts[f"upos={word[UPOS]}"] += 1
@@ -97,8 +100,11 @@ def count_features(sentences):
             if word[FEATS] != "_":
                 for feature in word[FEATS].split("|"):
                     counts[f"feat={feature}"] += 1
-            head = "ROOT" if word[HEAD] == "0" else upos_of_word.get(word[HEAD], "?")
+            head_word = word_by_id.get(word[HEAD])  # None for the root
+            head = "ROOT" if word[HEAD] == "0" else (head_word[UPOS] if head_word else "?")
             counts[f"triple={head} -{word[DEPREL]}-> {word[UPOS]}"] += 1
+            head_description = f"{head_word[UPOS]} {head_word[FEATS]}" if head_word else head
+            counts[f"pair={word[UPOS]} {word[FEATS]} -{word[DEPREL]}-> {head_description}"] += 1
             position = head_position(word)
             counts[f"head={position}"] += 1
             counts[f"bundle={word[UPOS]} {word[FEATS]} {word[DEPREL]} {position}"] += 1

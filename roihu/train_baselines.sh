@@ -16,6 +16,12 @@
 #   logreg_bundle_tfidf          each word's whole feature bundle as one feature
 #                                (part of speech, morphology, relation, head position)
 #   logreg_bundle_grammar_tfidf  bundles + the separate grammatical features
+# Words and their heads (pairs), and lemmas + grammar together:
+#   logreg_pair_tfidf                  each word with its head (part of speech, morphology,
+#                                      relation), e.g. NOUN Case=Ine|... -obl-> VERB Mood=Ind|...
+#   logreg_bundle_pair_grammar_tfidf   bundles + pairs + the separate grammatical features
+#   logreg_lemma_bundle_grammar_tfidf  lemmas + bundles + the separate grammatical features
+#   logreg_all_tfidf                   all of the above together
 #
 # It also lists the grammatical features typical of each register (scripts/register_features.py).
 #
@@ -33,8 +39,8 @@ module load python-pytorch
 source "$VENV/bin/activate"
 
 # Count the features once and reuse them. Count again if the file was made before the
-# newest feature (bundle=) was added.
-if [ ! -f "$FEATURES" ] || ! zgrep -q -m 1 '"bundle=' "$FEATURES"; then
+# newest feature (pair=) was added.
+if [ ! -f "$FEATURES" ] || ! zgrep -q -m 1 '"pair=' "$FEATURES"; then
   python scripts/extract_features.py "$WORK/core/$LANG_CODE/parsed" "$FEATURES"
 fi
 
@@ -65,6 +71,11 @@ train logreg_lemma_grammar_tfidf --model logreg --groups lemma,upos,deprel,feat 
 train logreg_grammar_head_tfidf    --model logreg --groups upos,deprel,feat,head        --weighting tfidf
 train logreg_bundle_tfidf          --model logreg --groups bundle                       --weighting tfidf
 train logreg_bundle_grammar_tfidf  --model logreg --groups bundle,upos,deprel,feat,head --weighting tfidf
+# Words and their heads, and everything together with lemmas.
+train logreg_pair_tfidf                 --model logreg --groups pair                                    --weighting tfidf
+train logreg_bundle_pair_grammar_tfidf  --model logreg --groups bundle,pair,upos,deprel,feat,head       --weighting tfidf
+train logreg_lemma_bundle_grammar_tfidf --model logreg --groups lemma,bundle,upos,deprel,feat,head      --weighting tfidf
+train logreg_all_tfidf                  --model logreg --groups lemma,bundle,pair,upos,deprel,feat,head --weighting tfidf
 
 echo
 echo "== Summary =="
