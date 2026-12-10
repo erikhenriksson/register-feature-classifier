@@ -56,6 +56,38 @@ The register codes are explained in the
 [Multilingual CORE README](https://github.com/TurkuNLP/multilingual-CORE#register-label-scheme).
 Texts labelled `MT` are machine-translated or machine-generated.
 
+## Step 2: grammar-only baselines
+
+The simplest test of the idea: describe each document only by how often each grammatical
+feature occurs in it (per 1,000 words), and predict its registers with a linear model.
+No words, no word order.
+
+```bash
+bash roihu/train_baselines.sh fi
+```
+
+This takes a few minutes, so it can run on the login node where you ran `setup.sh`.
+It first counts the features in every document (`scripts/extract_features.py`, done once),
+then trains four models (`scripts/train_linear.py`):
+
+| Run | Model | Features |
+|---|---|---|
+| `logreg_single` | logistic regression | part of speech, dependency relation, morphological feature |
+| `logreg_triples` | logistic regression | the same + head-relation-dependent combinations (`VERB -obj-> NOUN`) |
+| `svm_single` | linear SVM | as `logreg_single` |
+| `svm_triples` | linear SVM | as `logreg_triples` |
+
+Choices made in `train_linear.py`:
+- Multi-label classification over the full register scheme: all 9 main registers and all
+  16 subregisters (25 labels). A document can get any number of labels.
+- A predicted subregister brings its main register with it, as in the annotation.
+- The model strength (C) is chosen on dev; the reported scores are on test: micro- and
+  macro-F1 over all labels, and micro-F1 for main registers and subregisters separately.
+
+Results go to `$WORK/results/<lang>/<run>/`: `summary.txt`, `report.txt` (scores per
+label), `top_features.tsv` (the features that most strongly predict each label,
+logistic regression only) and `test_predictions.tsv`.
+
 ## Files
 
 | File | What it does |
@@ -65,6 +97,9 @@ Texts labelled `MT` are machine-translated or machine-generated.
 | `roihu/parse_core.sbatch` | Slurm job that parses one language |
 | `scripts/prepare_core.py` | Turns one language's corpus files into parser input |
 | `scripts/check_parsed.py` | Checks that no document was lost and every document kept its labels |
+| `roihu/train_baselines.sh` | Runs the four grammar-only baselines for one language |
+| `scripts/extract_features.py` | Counts the grammatical features of each parsed document |
+| `scripts/train_linear.py` | Trains and evaluates one linear model |
 
 ## Citing the data
 

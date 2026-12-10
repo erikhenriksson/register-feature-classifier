@@ -24,7 +24,7 @@ if [ ! -d "$VENV" ]; then
   python -m venv --system-site-packages "$VENV"
 fi
 source "$VENV/bin/activate"
-pip install -q "udmono==$UDMONO_VERSION"
+pip install -q "udmono==$UDMONO_VERSION" scikit-learn
 python -c "import udmono, torch; print('udmono', udmono.__version__, '| torch', torch.__version__)"
 
 echo "== 2. Multilingual CORE in $CORPUS"

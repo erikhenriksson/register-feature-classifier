@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Count grammatical features in each parsed document.
+
+Reads the parser output (<lang>_<split>_parsed.conllu.gz files) and writes one line of JSON
+per document:
+
+    {"id": "fi_train_00001", "split": "train", "labels": ["NA", "nb"],
+     "n_words": 412, "counts": {"upos=NOUN": 101, "deprel=nsubj": 30, ...}}
+
+Four kinds of features are counted, each with its own prefix:
+
+    upos=NOUN                part of speech
+    deprel=nsubj:pass        dependency relation (with its subtype)
+    feat=Case=Ine            one morphological feature (a word with Case=Ine|Number=Sing
+                             counts once for each)
+    triple=VERB -obj-> NOUN  a dependency: the head's part of speech, the relation and the
+                             dependent's part of speech ("ROOT" for the root of a sentence)
+
+No words or lemmas are used: only the grammar.
+
+Usage:
+    python scripts/extract_features.py <parsed folder> <output file .jsonl.gz>
+"""
+import gzip
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+# Columns of a CoNLL-U word line.
+ID, FORM, LEMMA, UPOS, XPOS, FEATS, HEAD, DEPREL, DEPS, MISC = range(10)
+
+
+def read_documents(conllu_path):
+    """Yield one document at a time: {"id", "labels", "sentences"}.
+
+    A sentence is a list of word lines, each split into its ten columns.
+    """
+    document = None
+    sentence = []
+    with gzip.open(conllu_path, "rt", encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if line.startswith("# newdoc id ="):
+                if document is not None:
+                    yield document
+                document = {"id": line.split("=", 1)[1].strip(), "labels": [], "sentences": []}
+            elif line.startswith("# register ="):
+                document["labels"] = line.split("=", 1)[1].split()
+            elif line == "":
+                if sentence:
+                    document["sentences"].append(sentence)
+                    sentence = []
+            elif not line.startswith("#"):
+                columns = line.split("\t")
+                # Skip multiword token lines ("3-4") and empty nodes ("5.1"): count syntactic words only.
+                if columns[ID].isdigit():
+                    sentence.append(columns)
+    if sentence:
+        document["sentences"].append(sentence)
+    if document is not None:
+        yield document
+
+
+def count_features(sentences):
+    """Count the features of one document. Returns (counts, number of words)."""
+    counts = Counter()
+    n_words = 0
+    for sentence in sentences:
+        upos_of_word = {word[ID]: word[UPOS] for word in sentence}
+        for word in sentence:
+            n_words += 1
+            counts[f"upos={word[UPOS]}"] += 1
+            counts[f"deprel={word[DEPREL]}"] += 1
+            if word[FEATS] != "_":
+                for feature in word[FEATS].split("|"):
+                    counts[f"feat={feature}"] += 1
+            head = "ROOT" if word[HEAD] == "0" else upos_of_word.get(word[HEAD], "?")
+            counts[f"triple={head} -{word[DEPREL]}-> {word[UPOS]}"] += 1
+    return counts, n_words
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    parsed_folder = Path(sys.argv[1])
+    output_path = Path(sys.argv[2])
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    conllu_files = sorted(parsed_folder.glob("*_parsed.conllu.gz"))
+    if not conllu_files:
+        sys.exit(f"No *_parsed.conllu.gz files in {parsed_folder}")
+
+    with gzip.open(output_path, "wt", encoding="utf-8") as out:
+        for conllu_path in conllu_files:
+            n_documents = 0
+            for document in read_documents(conllu_path):
+                counts, n_words = count_features(document["sentences"])
+                record = {
+                    "id": document["id"],
+                    "split": document["id"].split("_")[1],  # "fi_train_00001" -> "train"
+                    "labels": document["labels"],
+                    "n_words": n_words,
+                    "counts": counts,
+                }
+                out.write(json.dumps(record, ensure_ascii=False) + "\n")
+                n_documents += 1
+            print(f"{conllu_path.name}: {n_documents} documents")
+    print(f"Features written to {output_path}")
+
+
+if __name__ == "__main__":
+    main()
