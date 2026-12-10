@@ -66,7 +66,7 @@ No words, no word order.
 bash roihu/train_baselines.sh fi
 ```
 
-This takes about 10–20 minutes (the SVM with triples is the slow part), so it can run on the
+The first full run takes about half an hour (the SVM with triples is the slow part); it can run on the
 login node where you ran `setup.sh`. It first counts the features in every document
 (`scripts/extract_features.py`, done once), then lists the features typical of each register
 (`scripts/register_features.py`), then trains four models (`scripts/train_linear.py`):
@@ -77,6 +77,15 @@ login node where you ran `setup.sh`. It first counts the features in every docum
 | `logreg_triples` | logistic regression | the same + head-relation-dependent combinations (`VERB -obj-> NOUN`) |
 | `svm_single` | linear SVM | as `logreg_single` |
 | `svm_triples` | linear SVM | as `logreg_triples` |
+| `logreg_grammar_tfidf` | logistic regression | as `logreg_single`, weighted like the lexical models |
+| `logreg_lemma_tfidf` | logistic regression | lemmas only: the lexical baseline |
+| `logreg_lemma_grammar_tfidf` | logistic regression | lemmas + the grammatical features |
+
+The lexical models answer the obvious question: how much does grammar alone lose compared
+with the vocabulary, in exactly the same task? They use tf-idf weighting, the standard for
+vocabulary; `logreg_grammar_tfidf` checks that the weighting is not what makes the difference.
+
+A model whose results folder already exists is skipped; delete the folder to re-run it.
 
 Choices made in `train_linear.py`:
 - Multi-label classification over the full register scheme: all 9 main registers and all

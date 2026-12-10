@@ -7,7 +7,7 @@ per document:
     {"id": "fi_train_00001", "split": "train", "labels": ["NA", "nb"],
      "n_words": 412, "counts": {"upos=NOUN": 101, "deprel=nsubj": 30, ...}}
 
-Four kinds of features are counted, each with its own prefix:
+Five kinds of features are counted, each with its own prefix. The first four are grammar:
 
     upos=NOUN                part of speech
     deprel=nsubj:pass        dependency relation (with its subtype)
@@ -16,7 +16,11 @@ Four kinds of features are counted, each with its own prefix:
     triple=VERB -obj-> NOUN  a dependency: the head's part of speech, the relation and the
                              dependent's part of speech ("ROOT" for the root of a sentence)
 
-No words or lemmas are used: only the grammar.
+The fifth is the vocabulary, for the lexical baseline to compare against:
+
+    lemma=talo               a lemma, lowercased
+
+The grammar-only models simply leave the lemmas out (train_linear.py --groups).
 
 Usage:
     python scripts/extract_features.py <parsed folder> <output file .jsonl.gz>
@@ -77,6 +81,7 @@ def count_features(sentences):
                     counts[f"feat={feature}"] += 1
             head = "ROOT" if word[HEAD] == "0" else upos_of_word.get(word[HEAD], "?")
             counts[f"triple={head} -{word[DEPREL]}-> {word[UPOS]}"] += 1
+            counts[f"lemma={word[LEMMA].lower()}"] += 1
     return counts, n_words
 
 

@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Predict registers from grammatical feature frequencies with a linear model.
 
-This is the simplest baseline: each document is described only by how often each
-grammatical feature occurs in it (per 1,000 words). Word order and the words themselves
-are not used.
+Each document is described only by how often each feature occurs in it; word order is
+not used. Which features is up to --groups: grammar only (upos, deprel, feat, triple),
+the vocabulary only (lemma), or both.
+
+Two ways to weight the counts (--weighting):
+  standard  frequency per 1,000 words, then each feature scaled to the same spread.
+            Good for a few hundred grammatical features, and the weights are comparable.
+  tfidf     the usual weighting for vocabulary: frequent words count less, rare words more,
+            and every document vector has the same length.
 
 The task is multi-label classification over the full CORE register scheme (see SCHEME
 below): all main registers and all subregisters, 25 labels in total.
@@ -20,7 +26,8 @@ threshold (one for all labels). The final numbers are on the test set.
 
 Usage:
     python scripts/train_linear.py <features .jsonl.gz> <output folder> [--model logreg|svm]
-                                   [--groups upos,deprel,feat,triple]
+                                   [--groups upos,deprel,feat,triple,lemma]
+                                   [--weighting standard|tfidf]
 
 Output folder:
     summary.txt           one line with the main scores
@@ -37,7 +44,9 @@ import json
 from pathlib import Path
 
 import numpy as np
+from scipy.sparse import diags
 from sklearn.feature_extraction import DictVectorizer
+from sklearn.feature_extraction.text import TfidfTransformer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import classification_report, f1_score
 from sklearn.multiclass import OneVsRestClassifier
@@ -66,7 +75,7 @@ PARENT = {sub: main for main, subs in SCHEME.items() for sub in subs}
 
 # Model strengths to try. The SVM stops at 0.1: larger values take very long to train
 # (several minutes per value with the triples, and longer the larger C gets).
-C_VALUES = {"logreg": [0.001, 0.01, 0.1, 1, 10], "svm": [0.001, 0.01, 0.1]}
+C_VALUES = {"logreg": [0.001, 0.01, 0.1, 1, 10, 100], "svm": [0.001, 0.01, 0.1]}
 # Thresholds to try, on the classifiers' raw scores. For logistic regression the score is the
 # log-odds: 0 means probability 0.5, 1 means about 0.73, 2 about 0.88.
 THRESHOLDS = np.round(np.arange(-1.0, 4.01, 0.1), 1)
@@ -85,14 +94,10 @@ def load_documents(features_path, groups):
                 raise ValueError(f"{document['id']}: labels not in the scheme: {unknown}")
             if document["n_words"] == 0:
                 continue
-            # Relative frequency: occurrences per 1,000 words, for the chosen feature groups only.
-            frequencies = {
-                name: count * 1000 / document["n_words"]
-                for name, count in document["counts"].items()
-                if name.split("=", 1)[0] in groups
-            }
+            counts = {name: count for name, count in document["counts"].items() if name.split("=", 1)[0] in groups}
             splits.setdefault(document["split"], []).append(
-                {"id": document["id"], "labels": document["labels"], "features": frequencies}
+                {"id": document["id"], "labels": document["labels"], "n_words": document["n_words"],
+                 "features": counts}
             )
     for split, documents in splits.items():
         print(f"{split}: {len(documents)} documents")
@@ -137,6 +142,7 @@ def main():
     parser.add_argument("--model", choices=["logreg", "svm"], default="logreg")
     parser.add_argument("--groups", default="upos,deprel,feat",
                         help="feature groups to use, comma-separated (default: upos,deprel,feat)")
+    parser.add_argument("--weighting", choices=["standard", "tfidf"], default="standard")
     args = parser.parse_args()
     groups = set(args.groups.split(","))
     output = Path(args.output)
@@ -155,11 +161,20 @@ def main():
     X_test = vectorizer.transform([d["features"] for d in test])
     print(f"Features: {X_train.shape[1]} (groups: {args.groups})")
 
-    # Put all features on the same scale, so that the model's weights can be compared.
-    scaler = StandardScaler(with_mean=False)
-    X_train = scaler.fit_transform(X_train)
-    X_dev = scaler.transform(X_dev)
-    X_test = scaler.transform(X_test)
+    if args.weighting == "standard":
+        # Counts -> occurrences per 1,000 words, then every feature on the same scale,
+        # so that the model's weights can be compared.
+        def per_thousand_words(X, documents):
+            return diags([1000 / d["n_words"] for d in documents]) @ X
+        X_train = per_thousand_words(X_train, train)
+        X_dev = per_thousand_words(X_dev, dev)
+        X_test = per_thousand_words(X_test, test)
+        weighting = StandardScaler(with_mean=False)
+    else:
+        weighting = TfidfTransformer(sublinear_tf=True)
+    X_train = weighting.fit_transform(X_train)
+    X_dev = weighting.transform(X_dev)
+    X_test = weighting.transform(X_test)
 
     # One column per label, in scheme order.
     labels = MultiLabelBinarizer(classes=ALL_LABELS)
@@ -192,7 +207,7 @@ def main():
     test_scores = f1_scores(y_test, test_predicted)
     baseline_scores = f1_scores(y_test, always_most_common)
 
-    summary = (f"{output.name}\tmodel={args.model}\tgroups={args.groups}\tfeatures={X_train.shape[1]}\tC={best_c}\t"
+    summary = (f"{output.name}\tmodel={args.model}\tgroups={args.groups}\tweighting={args.weighting}\tfeatures={X_train.shape[1]}\tC={best_c}\t"
                f"threshold={best_threshold}\t"
                f"dev_micro_F1={best_f1:.3f}\t"
                + "\t".join(f"test_{name}={value:.3f}" for name, value in test_scores.items())

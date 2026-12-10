@@ -1,16 +1,22 @@
 #!/bin/bash
-# Grammar-only register baselines for one language: logistic regression and a linear SVM,
-# each with two feature sets:
-#   single   how often each part of speech, dependency relation and morphological feature occurs
-#   triples  the same, plus head-relation-dependent combinations (e.g. VERB -obj-> NOUN)
-#
-# It also lists the grammatical features typical of each register (scripts/register_features.py).
-#
-# This is light work (a few minutes), so it can run on a Roihu login node:
+# Register baselines with linear models, for one language:
 #
 #   bash roihu/train_baselines.sh fi
 #
-# Results go to $WORK/results/<lang>/<model>_<features>/ (see scripts/train_linear.py).
+# Grammar only (no words, no word order):
+#   logreg_single, svm_single    part of speech, dependency relation, morphological feature
+#   logreg_triples, svm_triples  the same + head-relation-dependent combinations (VERB -obj-> NOUN)
+#   logreg_grammar_tfidf         as logreg_single, but weighted like the lexical models below,
+#                                to check that the weighting is not what makes the difference
+# Vocabulary, for comparison:
+#   logreg_lemma_tfidf           lemmas only
+#   logreg_lemma_grammar_tfidf   lemmas + the grammatical features
+#
+# It also lists the grammatical features typical of each register (scripts/register_features.py).
+#
+# A model whose results folder already exists is skipped. To re-run one, delete its folder.
+# Everything takes a while the first time (about half an hour), but it is light enough for
+# a Roihu login node.
 set -euo pipefail
 source config.sh
 
@@ -21,20 +27,35 @@ RESULTS=$WORK/results/$LANG_CODE
 module load python-pytorch
 source "$VENV/bin/activate"
 
-# Counting the features takes a minute or two; it is done once and reused.
-if [ ! -f "$FEATURES" ]; then
+# Count the features once and reuse them. Count again if the file was made before lemmas
+# were added to it.
+if [ ! -f "$FEATURES" ] || ! zgrep -q -m 1 '"lemma=' "$FEATURES"; then
   python scripts/extract_features.py "$WORK/core/$LANG_CODE/parsed" "$FEATURES"
 fi
 
 # Which grammatical features are typical of each register (a frequency comparison, no model).
-python scripts/register_features.py "$FEATURES" "$RESULTS/register_features"
+if [ ! -d "$RESULTS/register_features" ]; then
+  python scripts/register_features.py "$FEATURES" "$RESULTS/register_features"
+fi
 
-for model in logreg svm; do
-  python scripts/train_linear.py "$FEATURES" "$RESULTS/${model}_single" --model "$model" \
-    --groups upos,deprel,feat
-  python scripts/train_linear.py "$FEATURES" "$RESULTS/${model}_triples" --model "$model" \
-    --groups upos,deprel,feat,triple
-done
+# Train one model, unless its results already exist. Usage: train NAME [options for train_linear.py]
+train() {
+  local name=$1
+  shift
+  if [ -f "$RESULTS/$name/summary.txt" ]; then
+    echo "Skipping $name (already done)"
+    return
+  fi
+  python scripts/train_linear.py "$FEATURES" "$RESULTS/$name" "$@"
+}
+
+train logreg_single  --model logreg --groups upos,deprel,feat
+train logreg_triples --model logreg --groups upos,deprel,feat,triple
+train svm_single     --model svm    --groups upos,deprel,feat
+train svm_triples    --model svm    --groups upos,deprel,feat,triple
+train logreg_grammar_tfidf       --model logreg --groups upos,deprel,feat       --weighting tfidf
+train logreg_lemma_tfidf         --model logreg --groups lemma                  --weighting tfidf
+train logreg_lemma_grammar_tfidf --model logreg --groups lemma,upos,deprel,feat --weighting tfidf
 
 echo
 echo "== Summary =="
