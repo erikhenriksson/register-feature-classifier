@@ -71,6 +71,8 @@ def load_split(parsed_folder, language, split, max_words):
     documents = []
     path = Path(parsed_folder) / f"{language}_{split}_parsed.conllu.gz"
     for document in read_documents(path):
+        if not document["labels"]:
+            continue  # some documents (582 in English CORE) have no register label
         words = []
         for sentence in document["sentences"]:
             words.extend(word_values(sentence))

@@ -102,6 +102,16 @@ reading them in context.
 
 A model whose results folder already exists is skipped; delete the folder to re-run it.
 
+For larger languages, run the same thing as a batch job (more memory and time than a login
+node allows):
+
+```bash
+sbatch roihu/train_baselines.sbatch en
+```
+
+Documents without any register label (582 in English CORE) are left out of training and
+evaluation.
+
 Choices made in `train_linear.py`:
 - Multi-label classification over the full register scheme: all 9 main registers and all
   16 subregisters (25 labels). A document can get any number of labels.
@@ -162,7 +172,8 @@ corpus (Finnish HPLT).
 | `roihu/parse_core.sbatch` | Slurm job that parses one language |
 | `scripts/prepare_core.py` | Turns one language's corpus files into parser input |
 | `scripts/check_parsed.py` | Checks that no document was lost and every document kept its labels |
-| `roihu/train_baselines.sh` | Runs the four grammar-only baselines for one language |
+| `roihu/train_baselines.sh` | Runs all the linear baselines for one language |
+| `roihu/train_baselines.sbatch` | The same as a batch job, for larger languages |
 | `scripts/extract_features.py` | Counts the grammatical features of each parsed document |
 | `scripts/train_linear.py` | Trains and evaluates one linear model |
 | `scripts/register_features.py` | Lists the grammatical features typical of each register |

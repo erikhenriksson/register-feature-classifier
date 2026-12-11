@@ -31,8 +31,9 @@
 # It also lists the grammatical features typical of each register (scripts/register_features.py).
 #
 # A model whose results folder already exists is skipped. To re-run one, delete its folder.
-# Everything takes a while the first time (about half an hour), but it is light enough for
-# a Roihu login node.
+# For Finnish, everything takes about half an hour the first time and is light enough for a
+# Roihu login node. Larger languages (English is 8 times bigger) need more memory and time:
+# run them as a batch job instead, with roihu/train_baselines.sbatch.
 set -euo pipefail
 source config.sh
 

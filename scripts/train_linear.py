@@ -94,6 +94,8 @@ def load_documents(features_path, groups):
                 raise ValueError(f"{document['id']}: labels not in the scheme: {unknown}")
             if document["n_words"] == 0:
                 continue
+            if not document["labels"]:
+                continue  # some documents (582 in English CORE) have no register label
             counts = {name: count for name, count in document["counts"].items() if name.split("=", 1)[0] in groups}
             splits.setdefault(document["split"], []).append(
                 {"id": document["id"], "labels": document["labels"], "n_words": document["n_words"],
